@@ -33,9 +33,9 @@ every glibc-based system).
 ## Install
 
 ```bash
-amc package add github.com/amalgame-lang/amalgame-database-duckdb@v0.2.0
+amc package add github.com/amalgame-lang/amalgame-database-duckdb@v0.4.0
 # or via the curated index:
-amc package add duckdb@v0.2.0
+amc package add duckdb@v0.4.0
 ```
 
 Since v0.1.1 the package opts into **precompile-on-install** (amc
@@ -100,6 +100,11 @@ amc test                  # auto-resolves the dep, links the amalgamation
 | `DuckDB.Begin(db)`              | `bool`            | Start transaction (v0.3+). |
 | `DuckDB.Commit(db)`             | `bool`            | Commit transaction (v0.3+). |
 | `DuckDB.Rollback(db)`           | `bool`            | Roll back transaction (v0.3+). |
+| `DuckDB.AppenderOpen(db, table)` | `AmalgameDuckDBAppender` | Rows straight into a table, no SQL (v0.4+). Never null : check `AppenderOk`. |
+| `DuckDB.AppenderOk(a)` / `AppenderError(a)` | `bool` / `string` | Opened ? The last error. |
+| `DuckDB.AppendText(a, s)` / `AppendDouble(a, f)` / `AppendInt(a, i)` / `AppendTimestampMs(a, ms)` / `AppendNull(a)` | `bool` | The next value of the row, in column order. A text into another type is converted by DuckDB. |
+| `DuckDB.AppendEndRow(a)` | `bool` | The row is complete (as many values as columns). |
+| `DuckDB.AppenderFlush(a)` / `AppenderClose(a)` | `bool` | Write the rows (Close also frees the appender). |
 
 ### Parameter binding (v0.3+)
 
@@ -116,6 +121,25 @@ list). Every value goes through `duckdb_bind_varchar`; DuckDB's
 type coercion converts to the destination column type. Arity
 mismatches surface as `"param count mismatch: got X, sql expects Y"`
 in `LastError`.
+
+### The Appender (v0.4+)
+
+```amalgame
+let ap = DuckDB.AppenderOpen(db, "measures")   // (ts TIMESTAMP, site VARCHAR, value DOUBLE)
+DuckDB.Begin(db)
+DuckDB.AppendTimestampMs(ap, 1795800000123)
+DuckDB.AppendText(ap, "plant/a")
+DuckDB.AppendDouble(ap, 247.6)
+DuckDB.AppendEndRow(ap)
+let ok: bool = DuckDB.AppenderClose(ap) && DuckDB.Commit(db)
+```
+
+No statement to parse per row : about a microsecond a value, where an
+`INSERT ... VALUES` costs tens of microseconds. The rows go on the
+connection's open transaction when there is one (a `Rollback` drops
+them, tested), on their own otherwise. Same thread rule as the
+connection. Measured in a historian : 7 000 → 86 000 values a second
+committed, with group commit.
 
 ## Why DuckDB?
 

@@ -213,6 +213,13 @@ run_test "rollback drops insert"        "[PASS] rollback drops insert"
 run_test "commit"                       "[PASS] commit"
 run_test "commit persists insert"       "[PASS] commit persists insert"
 
+# ── v0.4: the Appender ──
+run_test "appender unknown table"       "[PASS] appender on an unknown table refused"
+run_test "appender typed rows"          "[PASS] appender rows : timestamp (ms), text, double, int, text converted, null"
+run_test "appender incomplete row"      "[PASS] an incomplete row is refused, with the reason"
+run_test "appender in a transaction"    "[PASS] appender in a transaction : a rollback drops its rows, a commit keeps them"
+run_test "appender 100000 rows"         "[PASS] appender : 100000 rows"
+
 run_test "close"                        "[PASS] closed"
 
 # ── Summary ────────────────────────────────────────────

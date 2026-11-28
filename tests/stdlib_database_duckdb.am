@@ -222,6 +222,79 @@ public class Program {
             Console.WriteLine("[FAIL] commit lost insert: " + String_FromInt(frankRows.Count()))
         }
 
+        // ── v0.4: the Appender ────────────────────────────
+
+        DuckDB.Exec(db, "CREATE TABLE m (ts TIMESTAMP, site VARCHAR, v DOUBLE, n BIGINT)")
+        let bad = DuckDB.AppenderOpen(db, "no_such_table")
+        if (!DuckDB.AppenderOk(bad) && String_Length(DuckDB.AppenderError(bad)) > 0) {
+            Console.WriteLine("[PASS] appender on an unknown table refused")
+        } else {
+            Console.WriteLine("[FAIL] appender on an unknown table : " + DuckDB.AppenderError(bad))
+        }
+
+        let ap = DuckDB.AppenderOpen(db, "m")
+        var appOk: bool = DuckDB.AppenderOk(ap)
+        appOk = appOk && DuckDB.AppendTimestampMs(ap, 1795800000123) && DuckDB.AppendText(ap, "a/b") && DuckDB.AppendDouble(ap, 247.6) && DuckDB.AppendInt(ap, 7) && DuckDB.AppendEndRow(ap)
+        // A text into a DOUBLE column is converted ; NULL.
+        appOk = appOk && DuckDB.AppendTimestampMs(ap, 1795800000124) && DuckDB.AppendText(ap, "a/b") && DuckDB.AppendText(ap, "2.5") && DuckDB.AppendNull(ap) && DuckDB.AppendEndRow(ap)
+        appOk = appOk && DuckDB.AppenderClose(ap)
+        let mrows = DuckDB.QueryAll(db, "SELECT epoch_ms(ts), site, v, coalesce(CAST(n AS VARCHAR), 'null') FROM m ORDER BY ts")
+        if (appOk && mrows.Count() == 2 && mrows.Get(0).Get(0) == "1795800000123" && mrows.Get(0).Get(1) == "a/b"
+            && mrows.Get(0).Get(2) == "247.6" && mrows.Get(0).Get(3) == "7" && mrows.Get(1).Get(2) == "2.5" && mrows.Get(1).Get(3) == "null") {
+            Console.WriteLine("[PASS] appender rows : timestamp (ms), text, double, int, text converted, null")
+        } else {
+            Console.WriteLine("[FAIL] appender rows : " + DuckDB.AppenderError(ap) + " / " + String_FromInt(mrows.Count()))
+        }
+
+        let half = DuckDB.AppenderOpen(db, "m")
+        DuckDB.AppendTimestampMs(half, 1795800000125)
+        if (!DuckDB.AppendEndRow(half) && String_Length(DuckDB.AppenderError(half)) > 0) {
+            Console.WriteLine("[PASS] an incomplete row is refused, with the reason")
+        } else {
+            Console.WriteLine("[FAIL] an incomplete row was accepted")
+        }
+        DuckDB.AppenderClose(half)
+
+        DuckDB.Begin(db)
+        let ta = DuckDB.AppenderOpen(db, "m")
+        DuckDB.AppendTimestampMs(ta, 1795800001000)
+        DuckDB.AppendText(ta, "rolled/back")
+        DuckDB.AppendDouble(ta, 1.0)
+        DuckDB.AppendInt(ta, 1)
+        DuckDB.AppendEndRow(ta)
+        DuckDB.AppenderClose(ta)
+        DuckDB.Rollback(db)
+        DuckDB.Begin(db)
+        let tb = DuckDB.AppenderOpen(db, "m")
+        DuckDB.AppendTimestampMs(tb, 1795800002000)
+        DuckDB.AppendText(tb, "committed")
+        DuckDB.AppendDouble(tb, 2.0)
+        DuckDB.AppendInt(tb, 2)
+        DuckDB.AppendEndRow(tb)
+        DuckDB.AppenderClose(tb)
+        DuckDB.Commit(db)
+        let trows = DuckDB.QueryAll(db, "SELECT string_agg(site, ',' ORDER BY ts) FROM m WHERE site IN ('rolled/back', 'committed')")
+        if (trows.Count() == 1 && trows.Get(0).Get(0) == "committed") {
+            Console.WriteLine("[PASS] appender in a transaction : a rollback drops its rows, a commit keeps them")
+        } else {
+            Console.WriteLine("[FAIL] appender in a transaction : " + trows.Get(0).Get(0))
+        }
+
+        DuckDB.Exec(db, "CREATE TABLE bulk (ts TIMESTAMP, site VARCHAR, equipment VARCHAR, prop VARCHAR, value DOUBLE)")
+        let bk = DuckDB.AppenderOpen(db, "bulk")
+        var bulkOk: bool = true
+        for i in 0..100000 {
+            bulkOk = bulkOk && DuckDB.AppendTimestampMs(bk, 1795800000000 + i / 100) && DuckDB.AppendText(bk, "load/s1")
+                && DuckDB.AppendText(bk, "load/e1") && DuckDB.AppendText(bk, "v") && DuckDB.AppendDouble(bk, 0.5) && DuckDB.AppendEndRow(bk)
+        }
+        bulkOk = bulkOk && DuckDB.AppenderClose(bk)
+        let brows = DuckDB.QueryAll(db, "SELECT count(*), sum(value) FROM bulk")
+        if (bulkOk && brows.Get(0).Get(0) == "100000" && brows.Get(0).Get(1) == "50000.0") {
+            Console.WriteLine("[PASS] appender : 100000 rows")
+        } else {
+            Console.WriteLine("[FAIL] appender bulk : " + brows.Get(0).Get(0) + " " + DuckDB.AppenderError(bk))
+        }
+
         // ── Close ─────────────────────────────────────────
 
         DuckDB.Close(db)

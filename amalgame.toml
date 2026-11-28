@@ -11,9 +11,9 @@
 
 [package]
 name              = "amalgame-database-duckdb"
-version           = "0.3.0"
+version           = "0.4.0"
 license           = "Apache-2.0"
-description       = "DuckDB binding for Amalgame — vendored C++ amalgamation. v0.3 adds parameter binding (ExecBind / QueryBindAll) and transactions (Begin / Commit / Rollback)."
+description       = "DuckDB binding for Amalgame — vendored C++ amalgamation. v0.3 adds parameter binding (ExecBind / QueryBindAll) and transactions (Begin / Commit / Rollback) ; v0.4 the Appender (rows without SQL, about 1 microsecond a value)."
 authors           = ["Bastien Mouget"]
 required-amalgame = ">=0.8.40"
 schema-version    = 1
@@ -68,6 +68,18 @@ QueryBindAll  = { returns = "AmalgameList*", returns_generic = "List<List<string
 Begin         = { returns = "code_bool" }
 Commit        = { returns = "code_bool" }
 Rollback      = { returns = "code_bool" }
+# v0.4: the Appender (rows straight into a table, no SQL per row).
+AppenderOpen      = { returns = "AmalgameDuckDBAppender*" }
+AppenderOk        = { returns = "code_bool" }
+AppenderError     = { returns = "code_string" }
+AppendText        = { returns = "code_bool" }
+AppendDouble      = { returns = "code_bool" }
+AppendInt         = { returns = "code_bool" }
+AppendTimestampMs = { returns = "code_bool" }
+AppendNull        = { returns = "code_bool" }
+AppendEndRow      = { returns = "code_bool" }
+AppenderFlush     = { returns = "code_bool" }
+AppenderClose     = { returns = "code_bool" }
 
 [dependencies]
 # none — DuckDB is a leaf in the dep graph

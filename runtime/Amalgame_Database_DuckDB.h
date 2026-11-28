@@ -293,4 +293,115 @@ static inline code_bool Amalgame_Database_DuckDB_Rollback(AmalgameDuckDB* d) {
     return Amalgame_Database_DuckDB_Exec(d, "ROLLBACK");
 }
 
+/* ── v0.4: the Appender ──────────────────────────────────────────────
+ *
+ * Rows straight into a table, without SQL : no statement to parse per
+ * row (an INSERT ... VALUES costs tens of microseconds a row ; the
+ * appender about one). The values of a row are given in the order of
+ * the table's columns, then EndRow. Close (or Flush) writes them ; on
+ * the connection's open transaction when there is one (Begin / Append
+ * ... / Close / Commit is atomic, a Rollback drops the rows), on its
+ * own otherwise. A value of another type than the column is converted
+ * by DuckDB (AppendText("2.5") into a DOUBLE column), or refused.
+ *
+ * The appender belongs to its connection : same thread rule (one
+ * thread at a time). Every call returns 1 on success ; on failure the
+ * appender keeps its error (AppenderError) and should be closed. */
+typedef struct AmalgameDuckDBAppender {
+    duckdb_appender app;
+    int             open;
+    char*           error;     /* GC copy of the last error */
+} AmalgameDuckDBAppender;
+
+static inline code_bool Amalgame_DuckDB_app_fail(AmalgameDuckDBAppender* a, const char* fallback) {
+    const char* e = (a && a->app) ? duckdb_appender_error(a->app) : NULL;
+    if (a) a->error = Amalgame_DuckDB_strdup_err(e && e[0] ? e : fallback);
+    return 0;
+}
+
+/* An appender on `table` (main schema). Never NULL : AppenderOk says
+ * whether it opened (an unknown table does not), AppenderError why. */
+static inline AmalgameDuckDBAppender* Amalgame_Database_DuckDB_AppenderOpen(AmalgameDuckDB* d, code_string table) {
+    AmalgameDuckDBAppender* a = (AmalgameDuckDBAppender*) code_alloc(sizeof(AmalgameDuckDBAppender));
+    a->app = NULL;
+    a->open = 0;
+    a->error = NULL;
+    if (!d || !d->is_open || !table) { a->error = Amalgame_DuckDB_strdup_err("database not open"); return a; }
+    if (duckdb_appender_create(d->con, NULL, table, &a->app) != DuckDBSuccess) {
+        Amalgame_DuckDB_app_fail(a, "duckdb_appender_create failed");
+        duckdb_appender_destroy(&a->app);
+        a->app = NULL;
+        return a;
+    }
+    a->open = 1;
+    return a;
+}
+
+static inline code_bool Amalgame_Database_DuckDB_AppenderOk(AmalgameDuckDBAppender* a) {
+    return (a && a->open) ? 1 : 0;
+}
+
+static inline code_string Amalgame_Database_DuckDB_AppenderError(AmalgameDuckDBAppender* a) {
+    if (!a || !a->error) return "";
+    return a->error;
+}
+
+static inline code_bool Amalgame_Database_DuckDB_AppendText(AmalgameDuckDBAppender* a, code_string v) {
+    if (!a || !a->open) return 0;
+    if ((v ? duckdb_append_varchar(a->app, v) : duckdb_append_null(a->app)) != DuckDBSuccess) return Amalgame_DuckDB_app_fail(a, "append failed");
+    return 1;
+}
+
+static inline code_bool Amalgame_Database_DuckDB_AppendDouble(AmalgameDuckDBAppender* a, double v) {
+    if (!a || !a->open) return 0;
+    if (duckdb_append_double(a->app, v) != DuckDBSuccess) return Amalgame_DuckDB_app_fail(a, "append failed");
+    return 1;
+}
+
+static inline code_bool Amalgame_Database_DuckDB_AppendInt(AmalgameDuckDBAppender* a, int64_t v) {
+    if (!a || !a->open) return 0;
+    if (duckdb_append_int64(a->app, v) != DuckDBSuccess) return Amalgame_DuckDB_app_fail(a, "append failed");
+    return 1;
+}
+
+/* A TIMESTAMP from milliseconds since 1970-01-01 UTC (epoch_ms). */
+static inline code_bool Amalgame_Database_DuckDB_AppendTimestampMs(AmalgameDuckDBAppender* a, int64_t ms) {
+    if (!a || !a->open) return 0;
+    duckdb_timestamp t;
+    t.micros = ms * 1000;
+    if (duckdb_append_timestamp(a->app, t) != DuckDBSuccess) return Amalgame_DuckDB_app_fail(a, "append failed");
+    return 1;
+}
+
+static inline code_bool Amalgame_Database_DuckDB_AppendNull(AmalgameDuckDBAppender* a) {
+    if (!a || !a->open) return 0;
+    if (duckdb_append_null(a->app) != DuckDBSuccess) return Amalgame_DuckDB_app_fail(a, "append failed");
+    return 1;
+}
+
+/* The row is complete : as many values as the table has columns. */
+static inline code_bool Amalgame_Database_DuckDB_AppendEndRow(AmalgameDuckDBAppender* a) {
+    if (!a || !a->open) return 0;
+    if (duckdb_appender_end_row(a->app) != DuckDBSuccess) return Amalgame_DuckDB_app_fail(a, "end of row refused");
+    return 1;
+}
+
+/* Write the rows appended so far (on the open transaction, if any). */
+static inline code_bool Amalgame_Database_DuckDB_AppenderFlush(AmalgameDuckDBAppender* a) {
+    if (!a || !a->open) return 0;
+    if (duckdb_appender_flush(a->app) != DuckDBSuccess) return Amalgame_DuckDB_app_fail(a, "flush failed");
+    return 1;
+}
+
+/* Flush, then free the appender. 1 if the rows were written. */
+static inline code_bool Amalgame_Database_DuckDB_AppenderClose(AmalgameDuckDBAppender* a) {
+    if (!a || !a->app) return 0;
+    code_bool ok = 1;
+    if (a->open && duckdb_appender_close(a->app) != DuckDBSuccess) ok = Amalgame_DuckDB_app_fail(a, "close failed");
+    duckdb_appender_destroy(&a->app);
+    a->app = NULL;
+    a->open = 0;
+    return ok;
+}
+
 #endif /* AMALGAME_DATABASE_DUCKDB_H */
